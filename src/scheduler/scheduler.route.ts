@@ -1,6 +1,7 @@
 import { NextFunction, Request, RequestHandler, Response, Router } from 'express';
 import cron, { ScheduledTask } from 'node-cron';
 import { logger } from '../../lib/logger';
+import { BillersService } from '../billers/billers.service';
 import { authenticate } from '../../lib/middleware/authenticate';
 import { requireAdminRole } from '../../lib/middleware/authorize';
 import { validate } from '../../lib/middleware/validate';
@@ -79,8 +80,32 @@ export function startSchedulerCronJobs(): void {
     { timezone }
   );
 
-  scheduledTasks = [reminderTask, debitTask];
-  logger.info('Scheduler cron jobs registered', { timezone, jobs: ['0 5 * * *', '15 5 * * *'] });
+  // Every minute: reactivate MAINTENANCE billers whose scheduled REACTIVATE_AT has passed.
+  const billersService = new BillersService();
+  const reactivateTask = cron.schedule(
+    '* * * * *',
+    () => {
+      void billersService
+        .reactivateDueBillers()
+        .then((codes) => {
+          if (codes.length > 0) {
+            logger.info('Billers reactivated from scheduled maintenance', { billers: codes });
+          }
+        })
+        .catch((err) => {
+          logger.error('Cron BILLER_REACTIVATION failed', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    },
+    { timezone }
+  );
+
+  scheduledTasks = [reminderTask, debitTask, reactivateTask];
+  logger.info('Scheduler cron jobs registered', {
+    timezone,
+    jobs: ['0 5 * * *', '15 5 * * *', '* * * * * (biller reactivation)'],
+  });
 }
 
 /** Stops and clears registered node-cron jobs during graceful shutdown. */

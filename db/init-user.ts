@@ -53,12 +53,12 @@ export async function initOracleUser(): Promise<void> {
 
     if (!userExists) {
       await connection.execute(
-        `CREATE USER "${targetUser}" IDENTIFIED BY "${targetPassword}" DEFAULT TABLESPACE USERS TEMPORARY TABLESPACE TEMP QUOTA UNLIMITED ON USERS`
+        `CREATE USER "${targetUser}" IDENTIFIED BY "${targetPassword}"`
       );
       logger.info('Created Oracle application user', { user: targetUser, connectString });
     } else {
       await connection.execute(
-        `ALTER USER "${targetUser}" IDENTIFIED BY "${targetPassword}" QUOTA UNLIMITED ON USERS`
+        `ALTER USER "${targetUser}" IDENTIFIED BY "${targetPassword}"`
       );
       logger.info('Oracle application user already exists; synced password and tablespace quota', {
         user: targetUser,

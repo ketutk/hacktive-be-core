@@ -44,6 +44,7 @@ adminTransactionsRouter.get(
   validate({ query: listRetryQueueQuerySchema }),
   asyncHandler(controller.listRetryQueue)
 );
+adminTransactionsRouter.get('/retry-queue/summary', asyncHandler(controller.getRetryQueueSummary));
 adminTransactionsRouter.post('/retry-queue', asyncHandler(controller.processRetryQueue));
 adminTransactionsRouter.get(
   '/audit',

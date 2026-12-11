@@ -19,7 +19,7 @@ import {
   MandateKpisDTO,
 } from './analytics.model';
 
-function getWibDateString(date: Date): string {
+export function getWibDateString(date: Date): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Jakarta',
     year: 'numeric',
@@ -39,7 +39,7 @@ function getWibPeriodKey(date: Date | string, granularity: FbiGranularity): stri
   return granularity === 'monthly' ? wibDay.slice(0, 7) : wibDay;
 }
 
-function resolveWibDateRange(
+export function resolveWibDateRange(
   fromDate?: string,
   toDate?: string
 ): {

@@ -24,7 +24,11 @@ import {
   AuditTrailDTO,
   BatchSummaryDTO,
   ExecuteMandateDebitInput,
+  FAILURE_GROUP_CODES,
+  failureGroupOf,
+  FailureGroup,
   ListCustomerTransactionsQueryDTO,
+  RetryQueueSummaryDTO,
   ListRetryQueueQueryDTO,
   MAX_RETRY_COUNT,
   PaginatedRetryQueueResult,
@@ -140,6 +144,8 @@ function toRetryQueueItemDTO(
     ...toTransactionDTO(tx, mandate, biller, account),
     maxRetries: MAX_RETRY_COUNT,
     remainingRetries: Math.max(0, MAX_RETRY_COUNT - tx.retryCount),
+    customerName: mandate?.user?.fullName ?? null,
+    failureGroup: failureGroupOf(tx.responseCode),
   };
 }
 
@@ -858,8 +864,26 @@ export class TransactionsService {
       .leftJoinAndSelect('t.mandate', 'm')
       .leftJoinAndSelect('m.biller', 'b')
       .leftJoinAndSelect('m.account', 'a')
-      .where('t.status = :status', { status: targetStatus })
-      .orderBy('t.executedAt', 'DESC')
+      .leftJoinAndSelect('m.user', 'u')
+      .where('t.status = :status', { status: targetStatus });
+
+    if (query.reason === 'OTHER') {
+      const known = Object.values(FAILURE_GROUP_CODES).flat();
+      qb.andWhere('(t.responseCode IS NULL OR t.responseCode NOT IN (:...known))', { known });
+    } else if (query.reason) {
+      qb.andWhere('t.responseCode IN (:...codes)', { codes: [...FAILURE_GROUP_CODES[query.reason]] });
+    }
+    if (query.billerId) {
+      qb.andWhere('m.billerId = :billerId', { billerId: query.billerId });
+    }
+    if (query.search) {
+      qb.andWhere(
+        '(TO_CHAR(t.transactionId) LIKE :search OR LOWER(b.displayName) LIKE :search OR LOWER(u.fullName) LIKE :search OR a.accountNumber LIKE :search)',
+        { search: `%${query.search.toLowerCase()}%` }
+      );
+    }
+
+    qb.orderBy('t.executedAt', 'DESC')
       .addOrderBy('t.transactionId', 'DESC')
       .skip(skip)
       .take(limit);
@@ -880,6 +904,49 @@ export class TransactionsService {
         total,
         totalPages: total === 0 ? 0 : Math.ceil(total / limit),
       },
+    };
+  }
+
+  /** Counts RETRY_QUEUE rows per failure group and biller for the ops tabs and incident banner. */
+  async getRetryQueueSummary(): Promise<RetryQueueSummaryDTO> {
+    // shortcut: aggregates in memory; switch to GROUP BY if the queue grows past a few thousand rows.
+    const rows = await AppDataSource.getRepository(TransactionLogEntity)
+      .createQueryBuilder('t')
+      .leftJoinAndSelect('t.mandate', 'm')
+      .leftJoinAndSelect('m.biller', 'b')
+      .where('t.status = :status', { status: 'RETRY_QUEUE' })
+      .getMany();
+
+    const byGroup: Record<FailureGroup, number> = { TIMEOUT: 0, BALANCE: 0, REFERENCE: 0, OTHER: 0 };
+    const billers = new Map<number, { billerId: number; billerName: string; count: number }>();
+    const timeouts = new Map<number, { billerId: number; billerName: string; count: number; since: Date }>();
+
+    for (const tx of rows) {
+      const group = failureGroupOf(tx.responseCode);
+      byGroup[group] += 1;
+      const biller = tx.mandate?.biller;
+      if (!biller) {
+        continue;
+      }
+      const entry = billers.get(biller.billerId) ?? { billerId: biller.billerId, billerName: biller.displayName, count: 0 };
+      entry.count += 1;
+      billers.set(biller.billerId, entry);
+      if (group === 'TIMEOUT') {
+        const t = timeouts.get(biller.billerId) ?? { billerId: biller.billerId, billerName: biller.displayName, count: 0, since: tx.executedAt };
+        t.count += 1;
+        if (tx.executedAt < t.since) {
+          t.since = tx.executedAt;
+        }
+        timeouts.set(biller.billerId, t);
+      }
+    }
+
+    const top = [...timeouts.values()].sort((a, b) => b.count - a.count)[0];
+    return {
+      total: rows.length,
+      byGroup,
+      billers: [...billers.values()].sort((a, b) => b.count - a.count),
+      topTimeout: top ? { ...top, since: toIsoString(top.since) } : null,
     };
   }
 

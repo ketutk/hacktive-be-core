@@ -6,6 +6,7 @@ import { ALL_ENTITIES } from './entities';
 import { InitialSchema1733100000000 } from './migrations/1733100000000-InitialSchema';
 import { NotificationsAndDeviceTokens1733200000000 } from './migrations/1733200000000-NotificationsAndDeviceTokens';
 import { RemoveZombieInactivityTracking1733300000000 } from './migrations/1733300000000-RemoveZombieInactivityTracking';
+import { BillerMaintenanceSchedule1733400000000 } from './migrations/1733400000000-BillerMaintenanceSchedule';
 
 export const AppDataSource = new DataSource({
   type: 'oracle',
@@ -20,6 +21,7 @@ export const AppDataSource = new DataSource({
     InitialSchema1733100000000,
     NotificationsAndDeviceTokens1733200000000,
     RemoveZombieInactivityTracking1733300000000,
+    BillerMaintenanceSchedule1733400000000,
   ],
   migrationsTableName: 'TYPEORM_MIGRATIONS',
   extra: {

@@ -43,7 +43,7 @@ export class BillersController {
 
   updateBillerStatus = async (req: Request, res: Response): Promise<void> => {
     const billerId = Number(req.params.billerId);
-    const updated = await this.billersService.updateBillerStatus(billerId, req.body.status);
+    const updated = await this.billersService.updateBillerStatus(billerId, req.body);
     sendSuccess(res, 200, 'Biller status updated', updated);
   };
 

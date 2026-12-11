@@ -1,9 +1,11 @@
 import { Request, Response, Router } from 'express';
 import { sendSuccess } from '../lib/response';
 import authRouter from './auth/auth.route';
+import adminUsersRouter from './admin-users/admin-users.route';
 import accountsRouter from './accounts/accounts.route';
 import adminAnalyticsRouter from './analytics/analytics.route';
 import { adminBillersRouter, customerBillersRouter } from './billers/billers.route';
+import adminDashboardRouter from './dashboard/dashboard.route';
 import {
   adminNotificationsRouter,
   customerNotificationsRouter,
@@ -37,5 +39,7 @@ apiV1Router.use('/transactions', customerTransactionsRouter);
 apiV1Router.use('/admin/transactions', adminTransactionsRouter);
 apiV1Router.use('/admin/scheduler', adminSchedulerRouter);
 apiV1Router.use('/admin/analytics', adminAnalyticsRouter);
+apiV1Router.use('/admin/dashboard', adminDashboardRouter);
+apiV1Router.use('/admin/users', adminUsersRouter);
 
 export default apiV1Router;

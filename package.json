@@ -22,7 +22,8 @@
     "db:setup": "npm run db:init && npm run db:migration && npm run db:seed",
     "migration:run": "typeorm-ts-node-commonjs migration:run -d db/data-source.ts",
     "migration:revert": "typeorm-ts-node-commonjs migration:revert -d db/data-source.ts",
-    "migration:show": "typeorm-ts-node-commonjs migration:show -d db/data-source.ts"
+    "migration:show": "typeorm-ts-node-commonjs migration:show -d db/data-source.ts",
+    "db:seed:bulk": "ts-node db/seeds/seed-bulk.ts"
   },
   "dependencies": {
     "axios": "^1.7.9",

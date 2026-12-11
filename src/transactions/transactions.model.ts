@@ -132,10 +132,30 @@ export const listCustomerTransactionsQuerySchema = z
     { message: 'fromDate must be less than or equal to toDate' }
   );
 
+/** Failure groups shown as tabs in the ops Retry Queue, derived from RESPONSE_CODE. */
+export const FAILURE_GROUP_CODES = {
+  TIMEOUT: ['502', '503', '504'],
+  BALANCE: ['402', '422'],
+  REFERENCE: ['400', '404', '409'],
+} as const;
+export type FailureGroup = keyof typeof FAILURE_GROUP_CODES | 'OTHER';
+
+export function failureGroupOf(responseCode: string | null | undefined): FailureGroup {
+  for (const [group, codes] of Object.entries(FAILURE_GROUP_CODES)) {
+    if (responseCode && (codes as readonly string[]).includes(responseCode)) {
+      return group as FailureGroup;
+    }
+  }
+  return 'OTHER';
+}
+
 export const listRetryQueueQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(RETRY_QUEUE_FILTER_STATUSES).optional(),
+  reason: z.enum(['TIMEOUT', 'BALANCE', 'REFERENCE', 'OTHER']).optional(),
+  billerId: z.coerce.number().int().positive().optional(),
+  search: z.string().trim().max(60).optional(),
 });
 
 export const auditSearchQuerySchema = z
@@ -188,6 +208,16 @@ export interface PaginatedTransactionsResult {
 export interface RetryQueueItemDTO extends TransactionDTO {
   maxRetries: number;
   remainingRetries: number;
+  customerName: string | null;
+  failureGroup: FailureGroup;
+}
+
+export interface RetryQueueSummaryDTO {
+  total: number;
+  byGroup: Record<FailureGroup, number>;
+  billers: Array<{ billerId: number; billerName: string; count: number }>;
+  /** Biller with the most timeouts in the queue (drives the incident banner). */
+  topTimeout: { billerId: number; billerName: string; count: number; since: string } | null;
 }
 
 export interface PaginatedRetryQueueResult {

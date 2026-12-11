@@ -45,6 +45,11 @@ export class TransactionsController {
     sendPaginated(res, 200, 'Retry queue retrieved', result.data, result.meta);
   };
 
+  getRetryQueueSummary = async (_req: Request, res: Response): Promise<void> => {
+    const result = await this.service.getRetryQueueSummary();
+    sendSuccess(res, 200, 'Retry queue summary retrieved', result);
+  };
+
   processRetryQueue = async (_req: Request, res: Response): Promise<void> => {
     const result = await this.service.processRetryQueue();
     sendSuccess(res, 200, 'Retry queue processed', result);

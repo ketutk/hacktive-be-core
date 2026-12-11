@@ -19,6 +19,7 @@ import {
   CustomerBillerDTO,
   CustomerListBillersQueryDTO,
   UpdateBillerDTO,
+  UpdateBillerStatusDTO,
 } from './billers.model';
 
 function validateSafeRegex(pattern: string | null | undefined): void {
@@ -64,14 +65,22 @@ function toCustomerBillerDTO(biller: BillerEntity): CustomerBillerDTO {
   };
 }
 
+function toIso(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
 function toAdminBillerDTO(biller: BillerEntity): AdminBillerDTO {
   return {
     ...toCustomerBillerDTO(biller),
     endpointUrl: biller.endpointUrl,
-    createdAt:
-      biller.createdAt instanceof Date
-        ? biller.createdAt.toISOString()
-        : String(biller.createdAt),
+    createdAt: toIso(biller.createdAt) ?? '',
+    maintenanceReason: biller.maintenanceReason ?? null,
+    maintenanceNote: biller.maintenanceNote ?? null,
+    maintenanceAt: toIso(biller.maintenanceAt),
+    reactivateAt: toIso(biller.reactivateAt),
   };
 }
 
@@ -384,16 +393,48 @@ export class BillersService {
     return toAdminBillerDTO(updated);
   }
 
-  async updateBillerStatus(billerId: number, status: BillerStatus): Promise<AdminBillerDTO> {
+  async updateBillerStatus(billerId: number, dto: UpdateBillerStatusDTO): Promise<AdminBillerDTO> {
     const repo = AppDataSource.getRepository(BillerEntity);
     const existing = await repo.findOne({ where: { billerId } });
     if (!existing) {
       throw new NotFoundError('BILLER_NOT_FOUND', 'Biller not found');
     }
 
-    existing.status = status;
+    const inMaintenance = dto.status === 'MAINTENANCE';
+    existing.status = dto.status;
+    // Maintenance context only lives while the biller is in MAINTENANCE.
+    existing.maintenanceReason = inMaintenance ? dto.reason ?? existing.maintenanceReason : null;
+    existing.maintenanceNote = inMaintenance ? dto.note ?? existing.maintenanceNote : null;
+    existing.maintenanceAt = inMaintenance ? existing.maintenanceAt ?? new Date() : null;
+    existing.reactivateAt = inMaintenance && dto.reactivateAt ? new Date(dto.reactivateAt) : null;
     const updated = await repo.save(existing);
     return toAdminBillerDTO(updated);
+  }
+
+  /**
+   * Flips MAINTENANCE billers whose scheduled REACTIVATE_AT has passed back to ACTIVE.
+   * Called by the per-minute cron; returns the reactivated biller codes.
+   */
+  async reactivateDueBillers(now: Date = new Date()): Promise<string[]> {
+    const repo = AppDataSource.getRepository(BillerEntity);
+    const due = await repo
+      .createQueryBuilder('b')
+      .where('b.status = :status', { status: 'MAINTENANCE' })
+      .andWhere('b.reactivateAt IS NOT NULL')
+      .andWhere('b.reactivateAt <= :now', { now })
+      .getMany();
+
+    for (const biller of due) {
+      biller.status = 'ACTIVE';
+      biller.maintenanceReason = null;
+      biller.maintenanceNote = null;
+      biller.maintenanceAt = null;
+      biller.reactivateAt = null;
+    }
+    if (due.length > 0) {
+      await repo.save(due);
+    }
+    return due.map((b) => b.billerCode);
   }
 
   async softDeleteBiller(billerId: number): Promise<AdminBillerDTO> {

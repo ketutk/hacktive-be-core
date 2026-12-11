@@ -65,6 +65,19 @@ export class BillerEntity {
   @Column({ name: 'STATUS', type: 'varchar2', length: 15, default: 'ACTIVE' })
   status!: BillerStatus;
 
+  @Column({ name: 'MAINTENANCE_REASON', type: 'varchar2', length: 150, nullable: true })
+  maintenanceReason!: string | null;
+
+  @Column({ name: 'MAINTENANCE_NOTE', type: 'varchar2', length: 500, nullable: true })
+  maintenanceNote!: string | null;
+
+  @Column({ name: 'MAINTENANCE_AT', type: 'timestamp', nullable: true })
+  maintenanceAt!: Date | null;
+
+  /** When set while MAINTENANCE, the per-minute cron flips the biller back to ACTIVE. */
+  @Column({ name: 'REACTIVATE_AT', type: 'timestamp', nullable: true })
+  reactivateAt!: Date | null;
+
   @CreateDateColumn({ name: 'CREATED_AT', type: 'timestamp' })
   createdAt!: Date;
 }
@@ -155,14 +168,28 @@ export const updateBillerSchema = z.object({
   logoUrl: httpUrlSchema.nullable().optional(),
 });
 
-export const updateBillerStatusSchema = z.object({
-  status: z.enum(['ACTIVE', 'MAINTENANCE', 'INACTIVE']),
-});
+export const updateBillerStatusSchema = z
+  .object({
+    status: z.enum(['ACTIVE', 'MAINTENANCE', 'INACTIVE']),
+    reason: z.string().trim().min(3).max(150).optional(),
+    note: z.string().trim().max(500).optional(),
+    /** ISO datetime; only valid with status MAINTENANCE. Omit for manual reactivation. */
+    reactivateAt: z
+      .string()
+      .datetime({ offset: true })
+      .refine((v) => Date.parse(v) > Date.now(), 'reactivateAt must be in the future')
+      .optional(),
+  })
+  .refine((v) => v.status === 'MAINTENANCE' || v.reactivateAt === undefined, {
+    message: 'reactivateAt is only allowed when status is MAINTENANCE',
+    path: ['reactivateAt'],
+  });
 
 export type CustomerListBillersQueryDTO = z.infer<typeof customerListBillersQuerySchema>;
 export type AdminListBillersQueryDTO = z.infer<typeof adminListBillersQuerySchema>;
 export type CreateBillerDTO = z.infer<typeof createBillerSchema>;
 export type UpdateBillerDTO = z.infer<typeof updateBillerSchema>;
+export type UpdateBillerStatusDTO = z.infer<typeof updateBillerStatusSchema>;
 
 export interface CustomerBillerDTO {
   billerId: number;
@@ -182,6 +209,10 @@ export interface CustomerBillerDTO {
 export interface AdminBillerDTO extends CustomerBillerDTO {
   endpointUrl: string;
   createdAt: string;
+  maintenanceReason: string | null;
+  maintenanceNote: string | null;
+  maintenanceAt: string | null;
+  reactivateAt: string | null;
 }
 
 export interface BillInquiryResponseDTO {
