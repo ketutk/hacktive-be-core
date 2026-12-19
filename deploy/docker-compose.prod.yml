@@ -4,9 +4,7 @@ services:
     container_name: subsync-oracle
     restart: unless-stopped
     shm_size: 768m
-    mem_limit: 2048m
-    memswap_limit: 3584m
-    cpus: 1.5
+    mem_limit: 2450m
     environment:
       ORACLE_PWD: ${ORACLE_PWD}
       TZ: Asia/Jakarta
@@ -16,7 +14,7 @@ services:
     volumes:
       - oracle_data:/opt/oracle/oradata
     healthcheck:
-      test: ["CMD", "/opt/oracle/healthcheck.sh"]
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/1521'"]
       interval: 20s
       timeout: 10s
       retries: 15
@@ -30,11 +28,11 @@ services:
         max-file: "3"
 
   core-be:
-    image: ghcr.io/ketutk/hacktive-be-core:latest
+    image: hacktive-be-core:latest
+    pull_policy: never
     container_name: subsync-core-be
     restart: unless-stopped
     mem_limit: 320m
-    memswap_limit: 512m
     cpus: 0.75
     env_file:
       - .env.production
@@ -56,7 +54,6 @@ services:
     container_name: subsync-nginx
     restart: unless-stopped
     mem_limit: 64m
-    memswap_limit: 128m
     cpus: 0.25
     ports:
       - "80:80"

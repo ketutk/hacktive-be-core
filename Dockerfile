@@ -1,5 +1,5 @@
 # ==============================================================================
-# Stage 1: Build TypeScript (runs in CI, keeping VPS memory free)
+# Stage 1: Build TypeScript (runs locally on dev machine, keeping VPS memory free)
 # ==============================================================================
 FROM node:20-alpine AS builder
 WORKDIR /app
