@@ -11,7 +11,7 @@ function refreshCookieOptions(): CookieOptions {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'none',
     path: '/api/v1/auth',
     maxAge: Number(process.env.JWT_ADMIN_REFRESH_DAYS || 1) * 24 * 60 * 60 * 1000,
   };

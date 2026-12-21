@@ -4,7 +4,8 @@ services:
     container_name: subsync-oracle
     restart: unless-stopped
     shm_size: 768m
-    mem_limit: 2450m
+    mem_limit: 3840m
+    memswap_limit: 6144m
     environment:
       ORACLE_PWD: ${ORACLE_PWD}
       TZ: Asia/Jakarta
@@ -32,7 +33,7 @@ services:
     pull_policy: never
     container_name: subsync-core-be
     restart: unless-stopped
-    mem_limit: 320m
+    mem_limit: 512m
     cpus: 0.75
     env_file:
       - .env.production
