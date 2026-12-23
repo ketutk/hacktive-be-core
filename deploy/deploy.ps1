@@ -151,17 +151,18 @@ gunzip -c "$remoteArchive" | docker load
 rm -f "$remoteArchive"
 
 # Apply pending Oracle migrations using compiled JS (no ts-node!)
+# Redirect stdin from /dev/null so docker compose never consumes the piped bash script.
 docker compose -f "`$COMPOSE_FILE" --env-file .env.production run --rm -T core-be \
-  node ./node_modules/typeorm/cli.js migration:run -d dist/db/data-source.js
+  node ./node_modules/typeorm/cli.js migration:run -d dist/db/data-source.js < /dev/null
 
 if [ "$runSeedFlag" = "1" ]; then
   echo "Running idempotent demo seed..."
   docker compose -f "`$COMPOSE_FILE" --env-file .env.production run --rm -T core-be \
-    node dist/db/seeds/seed.js
+    node dist/db/seeds/seed.js < /dev/null
 fi
 
 # Recreate ONLY core-be (leaves oracle-db untouched)
-docker compose -f "`$COMPOSE_FILE" --env-file .env.production up -d --no-deps --force-recreate core-be
+docker compose -f "`$COMPOSE_FILE" --env-file .env.production up -d --no-deps --force-recreate core-be < /dev/null
 
 # Wait up to 60s for container healthcheck to pass
 for i in `$(seq 1 12); do
@@ -175,15 +176,15 @@ done
 
 if [ "`$(docker inspect --format='{{.State.Health.Status}}' subsync-core-be)" != "healthy" ]; then
   echo "ERROR: subsync-core-be failed health check! Recent logs:"
-  docker compose -f "`$COMPOSE_FILE" --env-file .env.production logs --tail=50 core-be
+  docker compose -f "`$COMPOSE_FILE" --env-file .env.production logs --tail=50 core-be < /dev/null
   exit 1
 fi
 
 # Refresh subsync-nginx upstream IP for the recreated core-be container
-docker compose -f "`$COMPOSE_FILE" --env-file .env.production restart nginx
+docker compose -f "`$COMPOSE_FILE" --env-file .env.production restart nginx < /dev/null
 
 # Free dangling layers to protect small VPS disk
-docker image prune -f
+docker image prune -f < /dev/null
 echo "Remote deploy complete (tag: $shaTag)."
 "@
 

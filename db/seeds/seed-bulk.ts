@@ -23,7 +23,8 @@ import {
   UserEntity,
 } from '../entities';
 
-// 50 customers + 46 bulk billers (50 billers incl. the 4 base ones) so every table paginates.
+// 50 customers + 44 bulk billers (50 billers incl. the 6 base ones in seed.ts) so every table paginates.
+// Note: YOUTUBE_PREM and VIDIO_PLAT are owned by base seed.ts — never list or wipe them here!
 const CUSTOMERS = 50;
 const MONTHS_OF_HISTORY = 6;
 const CIF_PREFIX = 'CIFB';
@@ -47,9 +48,7 @@ interface BulkBiller {
 }
 
 const BULK_BILLERS: BulkBiller[] = [
-  { billerCode: 'YOUTUBE_PREM', displayName: 'YouTube Premium', category: 'STREAMING', fixed: '59000.00', fee: '1500.00', merchantFee: '0.00', ref: 'email' },
   { billerCode: 'DISNEY_HOTSTAR', displayName: 'Disney+ Hotstar', category: 'STREAMING', fixed: '39000.00', fee: '1500.00', merchantFee: '0.00', ref: 'email' },
-  { billerCode: 'VIDIO_PLATINUM', displayName: 'Vidio Platinum', category: 'STREAMING', fixed: '29000.00', fee: '1000.00', merchantFee: '0.00', ref: 'phone' },
   { billerCode: 'PRIME_VIDEO', displayName: 'Prime Video', category: 'STREAMING', fixed: '59000.00', fee: '1500.00', merchantFee: '0.00', ref: 'email', status: 'MAINTENANCE' },
   { billerCode: 'PDAM_JAKARTA', displayName: 'PAM Jaya Jakarta', category: 'UTILITIES', fee: '2500.00', merchantFee: '1000.00', ref: 'digits11' },
   { billerCode: 'PGN_GAS', displayName: 'PGN Gas Rumah Tangga', category: 'UTILITIES', fee: '2500.00', merchantFee: '1000.00', ref: 'digits12' },
@@ -109,6 +108,9 @@ const BULK_BILLERS: BulkBiller[] = [
 /** Base-seed biller that gets a live timeout incident today (drives the Insiden Biller page). */
 const INCIDENT_BILLER = 'NETFLIX_STD';
 
+/** Legacy bulk biller codes removed from BULK_BILLERS (kept only for wipeBulk cleanup of older DBs). */
+const LEGACY_BULK_BILLER_CODES = ['VIDIO_PLATINUM'] as const;
+
 const REGEX: Record<BulkBiller['ref'], string> = {
   email: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
   digits12: '^[0-9]{12}$',
@@ -154,7 +156,11 @@ async function wipeBulk(): Promise<void> {
   await ds.transaction(async (m) => {
     const users = await m.getRepository(UserEntity).find({ where: { cifNumber: Like(`${CIF_PREFIX}%`) } });
     const userIds = users.map((u) => u.userId);
-    const billers = await m.getRepository(BillerEntity).find({ where: { billerCode: In(BULK_BILLERS.map((b) => b.billerCode)) } });
+    const billers = await m.getRepository(BillerEntity).find({
+      where: {
+        billerCode: In([...BULK_BILLERS.map((b) => b.billerCode), ...LEGACY_BULK_BILLER_CODES]),
+      },
+    });
     const mandateRepo = m.getRepository(SubscriptionMandateEntity);
     const mandates = userIds.length || billers.length
       ? await mandateRepo.find({
@@ -236,8 +242,8 @@ export async function runBulkSeed(fresh: boolean): Promise<void> {
       { chunk: 50 }
     );
     const meta = new Map(BULK_BILLERS.map((b) => [b.billerCode, b]));
-    // Base-seed billers join the pool so their dashboards are populated too.
-    const pool = [...billers, ...(await billerRepo.find({ where: { billerCode: In(['SPOTIFY_PREM', 'NETFLIX_STD', 'PLN_POST', 'TELKOM_INDI']) } }))].filter(
+    // Base-seed billers join the pool so their dashboards are populated too (never wiped by wipeBulk).
+    const pool = [...billers, ...(await billerRepo.find({ where: { billerCode: In(['SPOTIFY_PREM', 'NETFLIX_STD', 'PLN_POST', 'TELKOM_INDI', 'YOUTUBE_PREM']) } }))].filter(
       (b) => b.status !== 'INACTIVE'
     );
 

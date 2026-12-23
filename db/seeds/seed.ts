@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { In } from 'typeorm';
 import { sha256 } from '../../lib/crypto';
 import { getCurrentWibYearMonth, shiftYearMonth } from '../../lib/formatters';
 import { Money } from '../../lib/money';
@@ -8,6 +9,7 @@ import {
   AccountEntity,
   AdminUserEntity,
   BillerEntity,
+  ManualReminderEntity,
   NotificationEntity,
   NotificationPreferenceEntity,
   RefreshTokenEntity,
@@ -26,13 +28,17 @@ function hoursAgo(hours: number): Date {
   return new Date(Date.now() - hours * 60 * 60 * 1000);
 }
 
-function wibDueTimestamp(yearMonth: string, billingDay: number): Date {
+function wibDueDateString(yearMonth: string, billingDay: number): string {
   const [yearStr, monthStr] = yearMonth.split('-');
   const year = Number(yearStr);
   const monthNum = Number(monthStr);
   const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
   const clampedDay = Math.min(billingDay, lastDay);
-  return new Date(`${yearStr}-${monthStr}-${String(clampedDay).padStart(2, '0')}T05:15:00.000+07:00`);
+  return `${yearStr}-${monthStr}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+function wibDueTimestamp(yearMonth: string, billingDay: number): Date {
+  return new Date(`${wibDueDateString(yearMonth, billingDay)}T05:15:00.000+07:00`);
 }
 
 function daysFromNow(days: number): Date {
@@ -54,6 +60,7 @@ export async function runSeed(): Promise<void> {
     const notificationRepo = manager.getRepository(NotificationEntity);
     const deviceTokenRepo = manager.getRepository(UserDeviceTokenEntity);
     const mandateRepo = manager.getRepository(SubscriptionMandateEntity);
+    const manualReminderRepo = manager.getRepository(ManualReminderEntity);
     const txRepo = manager.getRepository(TransactionLogEntity);
 
     // 1. Seed Customers (Dimas & Ratna)
@@ -174,7 +181,7 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    // 5. Seed Accounts
+    // 5. Seed Accounts (restore initial demo balances on re-seed)
     let dimasAcc = await accountRepo.findOne({ where: { accountNumber: '0987654321' } });
     if (!dimasAcc) {
       dimasAcc = await accountRepo.save(
@@ -187,6 +194,10 @@ export async function runSeed(): Promise<void> {
           status: 'ACTIVE',
         })
       );
+    } else {
+      dimasAcc.balance = Money.from('8500000.00');
+      dimasAcc.status = 'ACTIVE';
+      dimasAcc = await accountRepo.save(dimasAcc);
     }
 
     let dimasAcc2 = await accountRepo.findOne({ where: { accountNumber: '0987650012' } });
@@ -201,6 +212,10 @@ export async function runSeed(): Promise<void> {
           status: 'ACTIVE',
         })
       );
+    } else {
+      dimasAcc2.balance = Money.from('4200000.00');
+      dimasAcc2.status = 'ACTIVE';
+      dimasAcc2 = await accountRepo.save(dimasAcc2);
     }
 
     let ratnaAcc = await accountRepo.findOne({ where: { accountNumber: '0123456789' } });
@@ -215,6 +230,10 @@ export async function runSeed(): Promise<void> {
           status: 'ACTIVE',
         })
       );
+    } else {
+      ratnaAcc.balance = Money.from('18250000.00');
+      ratnaAcc.status = 'ACTIVE';
+      ratnaAcc = await accountRepo.save(ratnaAcc);
     }
 
     // 6. Seed Billers (with fixed valid PLN & Indihome regexes + SEED.md demo billers)
@@ -306,8 +325,23 @@ export async function runSeed(): Promise<void> {
       let existing = await billerRepo.findOne({ where: { billerCode: seed.billerCode } });
       if (!existing) {
         existing = await billerRepo.save(billerRepo.create(seed));
-      } else if (existing.defaultBillingDay == null && seed.defaultBillingDay != null) {
+      } else {
+        existing.displayName = seed.displayName;
+        existing.category = seed.category;
+        existing.billingNature = seed.billingNature;
+        existing.fixedAmount = seed.fixedAmount;
+        existing.bniFee = seed.bniFee;
+        existing.merchantFee = seed.merchantFee;
+        existing.regexValidator = seed.regexValidator;
+        existing.endpointUrl = seed.endpointUrl;
         existing.defaultBillingDay = seed.defaultBillingDay;
+        existing.status = seed.status;
+        existing.maintenanceReason =
+          'maintenanceReason' in seed ? (seed.maintenanceReason ?? null) : null;
+        existing.maintenanceNote = null;
+        existing.maintenanceAt =
+          'maintenanceAt' in seed ? (seed.maintenanceAt ?? null) : null;
+        existing.reactivateAt = null;
         existing = await billerRepo.save(existing);
       }
       billerMap.set(seed.billerCode, existing);
@@ -319,8 +353,9 @@ export async function runSeed(): Promise<void> {
     const telkom = billerMap.get('TELKOM_INDI')!;
     const youtube = billerMap.get('YOUTUBE_PREM')!;
 
-    // 7. Seed Notification Preferences (1:1 per customer)
-    if (!(await notifPrefRepo.findOne({ where: { userId: dimas.userId } }))) {
+    // 7. Seed Notification Preferences (1:1 per customer; restore demo defaults on re-seed)
+    let dimasPref = await notifPrefRepo.findOne({ where: { userId: dimas.userId } });
+    if (!dimasPref) {
       await notifPrefRepo.save(
         notifPrefRepo.create({
           userId: dimas.userId,
@@ -329,9 +364,15 @@ export async function runSeed(): Promise<void> {
           alertOnPriceHike: true,
         })
       );
+    } else {
+      dimasPref.daysBefore = 3;
+      dimasPref.isEnabled = true;
+      dimasPref.alertOnPriceHike = true;
+      await notifPrefRepo.save(dimasPref);
     }
 
-    if (!(await notifPrefRepo.findOne({ where: { userId: ratna.userId } }))) {
+    let ratnaPref = await notifPrefRepo.findOne({ where: { userId: ratna.userId } });
+    if (!ratnaPref) {
       await notifPrefRepo.save(
         notifPrefRepo.create({
           userId: ratna.userId,
@@ -340,6 +381,11 @@ export async function runSeed(): Promise<void> {
           alertOnPriceHike: true,
         })
       );
+    } else {
+      ratnaPref.daysBefore = 2;
+      ratnaPref.isEnabled = true;
+      ratnaPref.alertOnPriceHike = true;
+      await notifPrefRepo.save(ratnaPref);
     }
 
     // 7b. Seed Customer Expo Device Push Tokens (iOS & Android)
@@ -377,7 +423,7 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    // 8. Seed Subscription Mandates
+    // 8. Seed Subscription Mandates (restore exact demo states on re-seed)
     let mSpotify = await mandateRepo.findOne({
       where: {
         userId: dimas.userId,
@@ -399,6 +445,16 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('54990.00'),
         })
       );
+    } else {
+      mSpotify.accountId = dimasAcc.accountId;
+      mSpotify.billingCycleDay = 25;
+      mSpotify.isBiometricVerified = true;
+      mSpotify.status = 'ACTIVE';
+      mSpotify.lastDetectedAmount = Money.from('54990.00');
+      mSpotify.priceHikeAmount = null;
+      mSpotify.priceHikeDetectedAt = null;
+      mSpotify.priceHikeAckAt = null;
+      mSpotify = await mandateRepo.save(mSpotify);
     }
 
     let mNetflix = await mandateRepo.findOne({
@@ -422,6 +478,16 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('186000.00'),
         })
       );
+    } else {
+      mNetflix.accountId = dimasAcc.accountId;
+      mNetflix.billingCycleDay = 28;
+      mNetflix.isBiometricVerified = true;
+      mNetflix.status = 'ACTIVE';
+      mNetflix.lastDetectedAmount = Money.from('186000.00');
+      mNetflix.priceHikeAmount = null;
+      mNetflix.priceHikeDetectedAt = null;
+      mNetflix.priceHikeAckAt = null;
+      mNetflix = await mandateRepo.save(mNetflix);
     }
 
     let mPln = await mandateRepo.findOne({
@@ -445,6 +511,16 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('1850000.00'),
         })
       );
+    } else {
+      mPln.accountId = ratnaAcc.accountId;
+      mPln.billingCycleDay = 20;
+      mPln.isBiometricVerified = true;
+      mPln.status = 'ACTIVE';
+      mPln.lastDetectedAmount = Money.from('1850000.00');
+      mPln.priceHikeAmount = null;
+      mPln.priceHikeDetectedAt = null;
+      mPln.priceHikeAckAt = null;
+      mPln = await mandateRepo.save(mPln);
     }
 
     // Additional demo mandates (Dimas total = 5 > 4 per user request; Ratna +1 PAUSED)
@@ -474,6 +550,9 @@ export async function runSeed(): Promise<void> {
       );
     } else {
       // Pulihkan kondisi demo kenaikan tarif setiap kali seed dijalankan (#21).
+      mYoutube.accountId = dimasAcc.accountId;
+      mYoutube.billingCycleDay = 12;
+      mYoutube.isBiometricVerified = true;
       mYoutube.status = 'ACTIVE';
       mYoutube.lastDetectedAmount = Money.from('59000.00');
       mYoutube.priceHikeAmount = Money.from('71000.00');
@@ -503,6 +582,16 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('425000.00'),
         })
       );
+    } else {
+      mDimasIndi.accountId = dimasAcc2.accountId;
+      mDimasIndi.billingCycleDay = 15;
+      mDimasIndi.isBiometricVerified = true;
+      mDimasIndi.status = 'PAUSED';
+      mDimasIndi.lastDetectedAmount = Money.from('425000.00');
+      mDimasIndi.priceHikeAmount = null;
+      mDimasIndi.priceHikeDetectedAt = null;
+      mDimasIndi.priceHikeAckAt = null;
+      mDimasIndi = await mandateRepo.save(mDimasIndi);
     }
 
     let mDimasPln = await mandateRepo.findOne({
@@ -526,6 +615,17 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('650000.00'),
         })
       );
+    } else {
+      // Clear any price hike detected during a prior rehearsal (Act 3) so demo starts at Rp969.490.
+      mDimasPln.accountId = dimasAcc.accountId;
+      mDimasPln.billingCycleDay = 20;
+      mDimasPln.isBiometricVerified = true;
+      mDimasPln.status = 'ACTIVE';
+      mDimasPln.lastDetectedAmount = Money.from('650000.00');
+      mDimasPln.priceHikeAmount = null;
+      mDimasPln.priceHikeDetectedAt = null;
+      mDimasPln.priceHikeAckAt = null;
+      mDimasPln = await mandateRepo.save(mDimasPln);
     }
 
     let mRatnaIndi = await mandateRepo.findOne({
@@ -549,7 +649,39 @@ export async function runSeed(): Promise<void> {
           lastDetectedAmount: Money.from('425000.00'),
         })
       );
+    } else {
+      mRatnaIndi.accountId = ratnaAcc.accountId;
+      mRatnaIndi.billingCycleDay = 15;
+      mRatnaIndi.isBiometricVerified = true;
+      mRatnaIndi.status = 'PAUSED';
+      mRatnaIndi.lastDetectedAmount = Money.from('425000.00');
+      mRatnaIndi.priceHikeAmount = null;
+      mRatnaIndi.priceHikeDetectedAt = null;
+      mRatnaIndi.priceHikeAckAt = null;
+      mRatnaIndi = await mandateRepo.save(mRatnaIndi);
     }
+
+    // Remove extra demo mandates & manual reminders created for Dimas/Ratna during prior rehearsals (e.g., Ratna Spotify in Act 6).
+    const canonicalMandateIds = new Set<number>([
+      mSpotify.mandateId,
+      mNetflix.mandateId,
+      mPln.mandateId,
+      mYoutube.mandateId,
+      mDimasIndi.mandateId,
+      mDimasPln.mandateId,
+      mRatnaIndi.mandateId,
+    ]);
+    const existingDemoMandates = await mandateRepo.find({
+      where: { userId: In([dimas.userId, ratna.userId]) },
+    });
+    const extraDemoMandateIds = existingDemoMandates
+      .filter((m) => !canonicalMandateIds.has(m.mandateId))
+      .map((m) => m.mandateId);
+    if (extraDemoMandateIds.length > 0) {
+      await txRepo.delete({ mandateId: In(extraDemoMandateIds) });
+      await mandateRepo.delete({ mandateId: In(extraDemoMandateIds) });
+    }
+    await manualReminderRepo.delete({ userId: In([dimas.userId, ratna.userId]) });
 
     // 9. Seed Sample Transaction Logs
     // Transaksi contoh lama (#23) dihapus: riwayat 6 bulan Spotify sudah dibuat saveHistoricalSuccess().
@@ -557,6 +689,7 @@ export async function runSeed(): Promise<void> {
 
     // Relative 6-month history & current-month demo transactions (SEED.md §4)
     const currentMonthWib = getCurrentWibYearMonth();
+    const canonicalTxKeys = new Set<string>();
     const saveHistoricalSuccess = async (
       mandate: SubscriptionMandateEntity,
       monthOffset: number,
@@ -566,6 +699,7 @@ export async function runSeed(): Promise<void> {
     ) => {
       const ym = shiftYearMonth(currentMonthWib, monthOffset);
       const key = `seed-hist-m${mandate.mandateId}-${ym}`;
+      canonicalTxKeys.add(key);
       if (!(await txRepo.findOne({ where: { idempotencyKey: key } }))) {
         await txRepo.save(
           txRepo.create({
@@ -599,6 +733,7 @@ export async function runSeed(): Promise<void> {
     // Kunci sama dengan buildMonthlyIdempotencyKey() di scheduler, supaya batch hari H
     // memakai baris ini dan tidak membuat debet kedua (#26, pola sama dengan Netflix #24).
     const plnRetryKey = `subsync-m${mPln.mandateId}-${currentMonthWib}`;
+    canonicalTxKeys.add(plnRetryKey);
     const plnRetryExecutedAt = wibDueTimestamp(currentMonthWib, mPln.billingCycleDay);
 
     // Bersihkan baris lama dari seed sebelumnya (kunci format lama).
@@ -634,6 +769,7 @@ export async function runSeed(): Promise<void> {
 
     // Kunci sama dengan buildMonthlyIdempotencyKey() di scheduler, supaya batch hari H memakai baris ini (#24).
     const failedNetflixKey = `subsync-m${mNetflix.mandateId}-${currentMonthWib}`;
+    canonicalTxKeys.add(failedNetflixKey);
     const failedNetflixExecutedAt = wibDueTimestamp(currentMonthWib, mNetflix.billingCycleDay);
 
     // Bersihkan baris lama dari seed sebelumnya (kunci format lama).
@@ -667,8 +803,22 @@ export async function runSeed(): Promise<void> {
       failedNetflixTx = await txRepo.save(failedNetflixTx);
     }
 
+    // Clean up any extra rehearsal transactions on Dimas/Ratna's seeded mandates (e.g. Spotify/PLN debits).
+    const existingDemoTxs = await txRepo.find({
+      where: { mandateId: In(Array.from(canonicalMandateIds)) },
+    });
+    const staleDemoTxIds = existingDemoTxs
+      .filter((t) => !canonicalTxKeys.has(t.idempotencyKey))
+      .map((t) => t.transactionId);
+    if (staleDemoTxIds.length > 0) {
+      await txRepo.delete({ transactionId: In(staleDemoTxIds) });
+    }
+
     // 10. Seed General Notifications (Customer & Admin Inbox - Exclusive Arc)
-    const netflixDueDateStr = `${currentMonthWib}-${String(mNetflix.billingCycleDay).padStart(2, '0')}`;
+    const netflixDueDateStr = wibDueDateString(currentMonthWib, mNetflix.billingCycleDay);
+    const youtubeDueDateStr = wibDueDateString(currentMonthWib, mYoutube.billingCycleDay);
+    const plnDueDateStr = wibDueDateString(currentMonthWib, mPln.billingCycleDay);
+
     const existingCustM2Notif = await notificationRepo.findOne({
       where: { dedupKey: 'seed-ntf-cust-m2-2026-11' },
     });
@@ -704,9 +854,14 @@ export async function runSeed(): Promise<void> {
         })
       );
     } else {
+      existingCustM2Notif.userId = dimas.userId;
+      existingCustM2Notif.referenceType = 'MANDATE';
+      existingCustM2Notif.referenceId = String(mNetflix.mandateId);
       existingCustM2Notif.title = custM2Title;
       existingCustM2Notif.body = custM2Body;
       existingCustM2Notif.metadataJson = custM2Metadata;
+      existingCustM2Notif.isRead = false;
+      existingCustM2Notif.readAt = null;
       await notificationRepo.save(existingCustM2Notif);
     }
 
@@ -741,6 +896,8 @@ export async function runSeed(): Promise<void> {
     } else {
       existingAdminRetryNotif.body = adminRetryBody;
       existingAdminRetryNotif.referenceId = adminRetryRefId;
+      existingAdminRetryNotif.isRead = false;
+      existingAdminRetryNotif.readAt = null;
       await notificationRepo.save(existingAdminRetryNotif);
     }
 
@@ -766,6 +923,8 @@ export async function runSeed(): Promise<void> {
           totalEstimated: '188000.00',
           daysBefore: 3,
           actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+          billerName: 'Netflix Standard',
+          dueDate: netflixDueDateStr,
         }),
         isRead: false,
         readAt: null,
@@ -784,6 +943,7 @@ export async function runSeed(): Promise<void> {
           transactionId: spotifyLastMonthTx?.transactionId ?? null,
           mandateId: mSpotify.mandateId,
           billerCode: 'SPOTIFY_PREM',
+          billerName: 'Spotify Premium',
           totalDebited: '56490.00',
           status: 'SUCCESS',
           responseCode: '200',
@@ -809,6 +969,8 @@ export async function runSeed(): Promise<void> {
           totalEstimated: '72500.00',
           daysBefore: 3,
           actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+          billerName: 'YouTube Premium',
+          dueDate: youtubeDueDateStr,
         }),
         isRead: false,
         readAt: null,
@@ -827,6 +989,7 @@ export async function runSeed(): Promise<void> {
           transactionId: failedNetflixTx.transactionId,
           mandateId: mNetflix.mandateId,
           billerCode: 'NETFLIX_STD',
+          billerName: 'Netflix Standard',
           totalDebited: '188000.00',
           status: 'FAILED',
           responseCode: '422',
@@ -852,6 +1015,8 @@ export async function runSeed(): Promise<void> {
           totalEstimated: '1852500.00',
           daysBefore: 2,
           actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+          billerName: 'PLN Pascabayar',
+          dueDate: plnDueDateStr,
         }),
         isRead: false,
         readAt: null,
@@ -870,6 +1035,7 @@ export async function runSeed(): Promise<void> {
           transactionId: plnRetryTx.transactionId,
           mandateId: mPln.mandateId,
           billerCode: 'PLN_POST',
+          billerName: 'PLN Pascabayar',
           totalDebited: '1852500.00',
           status: 'RETRY_QUEUE',
           responseCode: '504',
@@ -882,6 +1048,8 @@ export async function runSeed(): Promise<void> {
       },
     ];
 
+    // Always sync referenceId, copy, metadata, and read state for ALL demo notifications on re-seed
+    // so tapping any notification (e.g. YouTube price hike) never hits 404 after mandate/tx re-creation.
     for (const ntf of demoNotifications) {
       const existingNtf = await notificationRepo.findOne({ where: { dedupKey: ntf.dedupKey } });
       if (!existingNtf) {
@@ -893,14 +1061,36 @@ export async function runSeed(): Promise<void> {
             deliveryStatus: 'SENT',
           })
         );
-      } else if (
-        ntf.dedupKey === 'seed-ntf-dimas-failed-netflix' ||
-        ntf.dedupKey === 'seed-ntf-ratna-retry-pln'
-      ) {
+      } else {
+        existingNtf.userId = ntf.userId;
+        existingNtf.category = ntf.category;
+        existingNtf.eventType = ntf.eventType;
+        existingNtf.title = ntf.title;
+        existingNtf.body = ntf.body;
+        existingNtf.referenceType = ntf.referenceType;
         existingNtf.referenceId = ntf.referenceId;
         existingNtf.metadataJson = ntf.metadataJson;
+        existingNtf.isRead = ntf.isRead;
+        existingNtf.readAt = ntf.readAt;
+        existingNtf.createdAt = ntf.createdAt;
         await notificationRepo.save(existingNtf);
       }
+    }
+
+    // Remove stale rehearsal notifications (e.g. reminder:m{mDimasPln}:YYYY-MM-17 or old DEBIT_SUCCESS alerts)
+    // so Act 3 run-reminders and Act 4/5 alerts always fire cleanly on subsequent demos.
+    const canonicalDemoNotifKeys = new Set<string>([
+      'seed-ntf-cust-m2-2026-11',
+      ...demoNotifications.map((n) => n.dedupKey),
+    ]);
+    const existingDemoNotifs = await notificationRepo.find({
+      where: { userId: In([dimas.userId, ratna.userId]) },
+    });
+    const staleDemoNotifIds = existingDemoNotifs
+      .filter((n) => !n.dedupKey || !canonicalDemoNotifKeys.has(n.dedupKey))
+      .map((n) => n.notificationId);
+    if (staleDemoNotifIds.length > 0) {
+      await notificationRepo.delete({ notificationId: In(staleDemoNotifIds) });
     }
   });
 
